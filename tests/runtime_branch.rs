@@ -1,3 +1,42 @@
+#[test]
+fn coherent_rebasing_and_wrong_map_file_offsets_are_rejected() {
+    for null in [false, true] {
+        let (b, r, v) = fixture(null);
+        let mut moved = v.clone();
+        for path in ["/target_module/base", "/entry", "/branch_pc"] {
+            let n = u64::from_str_radix(
+                moved
+                    .pointer(path)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .unwrap();
+            *moved.pointer_mut(path).unwrap() = json!(format!("0x{:x}", n + 4));
+        }
+        if null {
+            moved["memory"]["address"] = json!("0x60001504");
+            moved["registers"][16] = json!("0x60001504");
+        }
+        assert!(
+            RuntimeBranchSnapshot::parse(&serde_json::to_vec(&moved).unwrap(), &b, &r).is_err(),
+            "shifted load bias accepted"
+        );
+        for index in 0..if null { 1 } else { 2 } {
+            let mut bad = v.clone();
+            bad["maps"][index] = json!(bad["maps"][index]
+                .as_str()
+                .unwrap()
+                .replace("00000000 00:00", "00001000 00:00"));
+            assert!(
+                RuntimeBranchSnapshot::parse(&serde_json::to_vec(&bad).unwrap(), &b, &r).is_err(),
+                "wrong file offset accepted"
+            );
+        }
+    }
+}
 use ghidra_hopper_rs::{
     cfg_tags::Procedure,
     ghidra_port::{GhidraProgram, HopperHybridObjcAnalyzerRs},

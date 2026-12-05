@@ -24,24 +24,7 @@ fn ptr(v: &Value, key: &str) -> Result<u64, String> {
     )
     .map_err(|_| format!("Invalid pointer {key}"))
 }
-fn mapped(maps: &[Value], address: u64, size: u64, execute: bool, path: &str) -> bool {
-    maps.iter().filter_map(Value::as_str).any(|line| {
-        let f: Vec<_> = line.split_whitespace().collect();
-        if f.len() < 6 || f[5] != path {
-            return false;
-        }
-        let Some((lo, hi)) = f[0].split_once('-') else {
-            return false;
-        };
-        let (Ok(lo), Ok(hi)) = (u64::from_str_radix(lo, 16), u64::from_str_radix(hi, 16)) else {
-            return false;
-        };
-        lo <= address
-            && address.checked_add(size).is_some_and(|n| n <= hi)
-            && f[1].as_bytes().get(if execute { 2 } else { 0 })
-                == Some(&if execute { b'x' } else { b'r' })
-    })
-}
+use crate::runtime_mapping::file_mapping_matches as mapped;
 #[derive(Debug, Clone)]
 pub struct RuntimeBranchSnapshot {
     entry: u64,
@@ -108,19 +91,16 @@ impl RuntimeBranchSnapshot {
             .filter(|a| !a.is_empty() && a.len() <= 64)
             .ok_or("Invalid branch maps")?;
         let path = text(module, "path")?;
-        if !mapped(maps, ptr(&v, "entry")?, 4, true, path)
-            || !mapped(maps, ptr(&v, "branch_pc")?, 4, true, path)
+        if !mapped(&image, maps, base, ptr(&v, "entry")?, 4, 4, path)
+            || !mapped(&image, maps, base, ptr(&v, "branch_pc")?, 4, 4, path)
         {
             return Err("Original code not in executable runtime map".into());
         }
         let mut expected = BTreeMap::new();
         for s in &image.segments {
             if s.permissions.is_some_and(|p| p & 4 != 0) {
-                for (n, bytes) in s.data.chunks_exact(4).enumerate() {
-                    expected.insert(
-                        s.start_address + n as u64 * 4,
-                        u32::from_le_bytes(bytes.try_into().unwrap()),
-                    );
+                for (n, bytes) in s.data.as_chunks::<4>().0.iter().enumerate() {
+                    expected.insert(s.start_address + n as u64 * 4, u32::from_le_bytes(*bytes));
                 }
             }
         }
@@ -172,7 +152,15 @@ impl RuntimeBranchSnapshot {
                     })
                     .collect::<Result<_, _>>()?;
                 if ptr(m, "base")?.checked_add(offset) != Some(target)
-                    || !mapped(maps, target, 16, true, text(m, "path")?)
+                    || !mapped(
+                        &runtime,
+                        maps,
+                        ptr(m, "base")?,
+                        target,
+                        16,
+                        4,
+                        text(m, "path")?,
+                    )
                     || !runtime.segments.iter().any(|s| {
                         s.permissions.is_some_and(|p| p & 4 != 0)
                             && s.read_bytes(offset, 16) == Some(bytes.as_slice())
@@ -192,7 +180,7 @@ impl RuntimeBranchSnapshot {
                     || ptr(m, "after")? != 0
                     || ptr(m, "address")? != address
                     || observed[16] != address
-                    || !mapped(maps, address, 8, false, path)
+                    || !mapped(&image, maps, base, address, 8, 1, path)
                     || !image
                         .segments
                         .iter()
@@ -419,9 +407,7 @@ fn transfer(i: &DecodedInstruction, mut s: State, snapshot: &RuntimeBranchSnapsh
     }
     if i.is_call {
         s.valid = false;
-        for n in 0..=18 {
-            s.regs[n] = None;
-        }
+        s.regs[..=18].fill(None);
         s.regs[30] = None;
     }
     s

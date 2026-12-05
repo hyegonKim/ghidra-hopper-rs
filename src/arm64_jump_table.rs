@@ -291,7 +291,7 @@ impl Proof<'_> {
         }
         let bytes = seg.read_bytes(table_address, length)?;
         let mut targets = Vec::with_capacity(entries);
-        for half in bytes.chunks_exact(2) {
+        for half in bytes.as_chunks::<2>().0 {
             let offset = u16::from_le_bytes([half[0], half[1]]) as u64;
             let target = origin.offset.checked_add(offset.checked_mul(4)?)?;
             if !target.is_multiple_of(4)

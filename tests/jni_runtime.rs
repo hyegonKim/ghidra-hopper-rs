@@ -1,3 +1,58 @@
+#[test]
+fn coherent_jni_module_rebasing_and_art_map_offsets_are_rejected() {
+    for (b, art, v) in [fixture(), buffer_fixture()] {
+        let mut moved = v.clone();
+        for path in ["/target_module/base", "/entry", "/branch_pc"] {
+            let n = u64::from_str_radix(
+                moved
+                    .pointer(path)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .unwrap();
+            *moved.pointer_mut(path).unwrap() = json!(format!("0x{:x}", n + 4));
+        }
+        assert!(
+            RuntimeSnapshot::parse(&serde_json::to_vec(&moved).unwrap(), &b, &art).is_err(),
+            "shifted source load bias accepted"
+        );
+        let mut moved = v.clone();
+        for row in moved["slots"].as_array_mut().unwrap() {
+            let n = u64::from_str_radix(
+                row["module"]["base"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .unwrap();
+            row["module"]["base"] = json!(format!("0x{:x}", n + 4));
+            let n =
+                u64::from_str_radix(row["value"].as_str().unwrap().trim_start_matches("0x"), 16)
+                    .unwrap();
+            row["value"] = json!(format!("0x{:x}", n + 4));
+        }
+        let n = u64::from_str_radix(moved["x3"].as_str().unwrap().trim_start_matches("0x"), 16)
+            .unwrap();
+        moved["x3"] = json!(format!("0x{:x}", n + 4));
+        assert!(
+            RuntimeSnapshot::parse(&serde_json::to_vec(&moved).unwrap(), &b, &art).is_err(),
+            "shifted ART base accepted"
+        );
+        let mut bad = v.clone();
+        bad["maps"][1] = json!(bad["maps"][1]
+            .as_str()
+            .unwrap()
+            .replace("00000000 00:00", "00001000 00:00"));
+        assert!(
+            RuntimeSnapshot::parse(&serde_json::to_vec(&bad).unwrap(), &b, &art).is_err(),
+            "wrong ART map offset accepted"
+        );
+    }
+}
 use ghidra_hopper_rs::{
     ghidra_port::{GhidraProgram, HopperHybridObjcAnalyzerRs},
     jni_runtime::{sha256, RuntimeSnapshot},

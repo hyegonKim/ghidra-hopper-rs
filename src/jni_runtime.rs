@@ -155,17 +155,23 @@ impl RuntimeSnapshot {
                 b'r',
                 None,
             )
-            || !mapped(
+            || !crate::runtime_mapping::file_mapping_matches(
+                &image,
+                maps,
+                load_bias,
                 ptr(&v, "entry")?,
                 4,
-                b'x',
-                Some(text(target_module, "path")?),
+                4,
+                text(target_module, "path")?,
             )
-            || !mapped(
+            || !crate::runtime_mapping::file_mapping_matches(
+                &image,
+                maps,
+                load_bias,
                 ptr(&v, "branch_pc")?,
                 4,
-                b'x',
-                Some(text(target_module, "path")?),
+                4,
+                text(target_module, "path")?,
             )
         {
             return Err("JNI environment/table/code not covered by runtime maps".into());
@@ -220,7 +226,9 @@ impl RuntimeSnapshot {
             if !path.ends_with("/libart.so")
                 || base.checked_add(offset) != Some(address)
                 || !address.is_multiple_of(4)
-                || !mapped(address, 16, b'x', Some(&path))
+                || !crate::runtime_mapping::file_mapping_matches(
+                    &runtime, maps, base, address, 16, 4, &path,
+                )
                 || !runtime.segments.iter().any(|s| {
                     s.permissions.is_some_and(|p| p & 4 != 0)
                         && s.read_bytes(offset, 16) == Some(code.as_slice())
@@ -256,11 +264,8 @@ impl RuntimeSnapshot {
         let mut expected = BTreeMap::new();
         for s in &image.segments {
             if s.permissions.is_some_and(|p| p & 4 != 0) {
-                for (n, word) in s.data.chunks_exact(4).enumerate() {
-                    expected.insert(
-                        s.start_address + n as u64 * 4,
-                        u32::from_le_bytes(word.try_into().unwrap()),
-                    );
+                for (n, word) in s.data.as_chunks::<4>().0.iter().enumerate() {
+                    expected.insert(s.start_address + n as u64 * 4, u32::from_le_bytes(*word));
                 }
             }
         }
@@ -509,14 +514,13 @@ fn transfer(
             PcodeOp::BranchInd {
                 target_reg,
                 switch_targets,
-            } if switch_targets.is_empty() => {
-                if s.valid
-                    && i.address == snapshot.branch
-                    && s.regs[0] == Some(Abstract::Env(0))
-                    && get(*target_reg, &s, &t) == Some(Abstract::Function(snapshot.terminal_slot))
-                {
-                    resolved = Some(snapshot.terminal_slot);
-                }
+            } if switch_targets.is_empty()
+                && s.valid
+                && i.address == snapshot.branch
+                && s.regs[0] == Some(Abstract::Env(0))
+                && get(*target_reg, &s, &t) == Some(Abstract::Function(snapshot.terminal_slot)) =>
+            {
+                resolved = Some(snapshot.terminal_slot);
             }
             _ => {}
         }
@@ -528,9 +532,7 @@ fn transfer(
         if resolved.is_none() {
             s.valid = false;
         }
-        for n in 0..=18 {
-            s.regs[n] = None;
-        }
+        s.regs[..=18].fill(None);
         s.regs[30] = None;
     }
     (s, resolved)

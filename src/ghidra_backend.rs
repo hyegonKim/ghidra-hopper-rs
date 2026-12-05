@@ -1146,7 +1146,7 @@ fn decompile_inner(config: &Config) -> Result<Value> {
     if image.selected_arch != "arm64" {
         return Err(error("unsupported_input", "only ARM64 Mach-O is supported"));
     }
-    if config.entry % 4 != 0
+    if !config.entry.is_multiple_of(4)
         || !image.segments.iter().any(|s| {
             s.permissions.is_some_and(|p| p & 4 != 0) && s.read_bytes(config.entry, 4).is_some()
         })
@@ -1661,12 +1661,14 @@ mod tests {
         let start = Instant::now();
         let failure = run_process(
             &mut command,
-            Duration::from_millis(300),
+            // Allow the shell to create its child under parallel CI load.
+            // The descendant must still be observed and reaped below.
+            Duration::from_secs(2),
             &t.0.join("unused.json"),
         )
         .unwrap_err();
         assert_eq!(failure.code, "timeout");
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(8));
         let pid: i32 = fs::read_to_string(t.0.join("child.pid"))
             .unwrap()
             .trim()

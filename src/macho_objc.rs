@@ -408,7 +408,7 @@ impl MachOImage {
 
                 let mut sect_cursor = cmd_offset + 72;
                 for _ in 0..nsects {
-                    if sect_cursor + 80 > cmd_offset + cmdsize as usize {
+                    if sect_cursor + 80 > cmd_offset + cmdsize {
                         break;
                     }
                     let sectname = clean_fixed_str(&slice[sect_cursor..sect_cursor + 16]);
@@ -454,7 +454,7 @@ impl MachOImage {
                 function_start_data = Some(checked_range(off, size, slice.len())?);
             }
 
-            cmd_offset += cmdsize as usize;
+            cmd_offset += cmdsize;
         }
         if cmd_offset != command_end {
             return Err("Mach-O sizeofcmds does not match commands".into());
@@ -536,8 +536,8 @@ impl MachOImage {
                 continue;
             }
             let bytes_sec = &slice[*offset..offset + size];
-            for (idx, ptr) in bytes_sec.chunks_exact(8).enumerate() {
-                let pointer = u64::from_le_bytes(ptr.try_into().unwrap());
+            for (idx, ptr) in bytes_sec.as_chunks::<8>().0.iter().enumerate() {
+                let pointer = u64::from_le_bytes(*ptr);
                 let slot = addr + (idx * 8) as u64;
                 if !segments.iter().any(|s| {
                     s.file_offset_for_address(slot) == Some((*offset + idx * 8) as u64)

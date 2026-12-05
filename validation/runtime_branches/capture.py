@@ -11,8 +11,11 @@ p = argparse.ArgumentParser()
 for name in ["sdk", "ndk", "java-home", "elf-dir"]:
     p.add_argument("--" + name, type=Path, required=True)
 p.add_argument("--device", required=True)
+p.add_argument("--output-root", type=Path, help="Separate directory for fresh profiles and their runtime images")
 a = p.parse_args()
-root = Path(__file__).resolve().parent
+source_root = Path(__file__).resolve().parent
+root = a.output_root.resolve() if a.output_root else source_root
+root.mkdir(parents=True, exist_ok=True)
 build = root / "build"
 build.mkdir(exist_ok=True)
 adb = a.sdk / "platform-tools/adb"
@@ -34,11 +37,11 @@ def sha(path):
 
 assert shell("getprop", "ro.product.cpu.abi").strip() == "arm64-v8a"
 assert shell("getprop", "sys.boot_completed").strip() == "1"
-run([a.java_home / "bin/javac", "--release", "8", "-d", build, root / "RuntimeBranchesProbe.java"])
+run([a.java_home / "bin/javac", "--release", "8", "-d", build, source_root / "RuntimeBranchesProbe.java"])
 run([a.sdk / "build-tools/35.0.0/d8", "--min-api", "26", "--output", build, build / "RuntimeBranchesProbe.class"])
 clang = a.ndk / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android26-clang++"
 provider = build / "librea_runtime_branches.so"
-run([clang, "-std=c++17", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-static-libstdc++", root / "probe.cpp", "-ldl", "-o", provider])
+run([clang, "-std=c++17", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-static-libstdc++", source_root / "probe.cpp", "-ldl", "-o", provider])
 counter = a.elf_dir / "libdatastore_shared_counter.so"
 image = a.elf_dir / "libimage_processing_util_jni.so"
 remote = f"/data/local/tmp/rea-runtime-four-{os.getpid()}"
